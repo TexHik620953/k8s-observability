@@ -40,9 +40,19 @@
 
 ## Установка
 
+Скопируйте пример значений и поправьте его под себя:
+
 ```bash
-helm install observability . -n observability --create-namespace
+cp values.example.yml values.local.yml
+$EDITOR values.local.yml        # кластер, пароль, StorageClass, ресурсы
+
+helm upgrade --install observability . -n observability --create-namespace \
+  -f values.local.yml
 ```
+
+`values.local.yml` держите вне git (он уже в `.gitignore`). Все доступные ключи
+с комментариями — в `values.yaml`, готовый набор override'ов — в
+`values.example.yml`.
 
 Зависимости (`openobserve-standalone` и `opentelemetry-collector`) уже лежат в
 `charts/*.tgz`, поэтому сеть для установки не нужна. Обновить зависимости:
@@ -51,7 +61,7 @@ helm install observability . -n observability --create-namespace
 helm dependency update   # требует доступа к charts.openobserve.ai и GitHub Pages
 ```
 
-Перед установкой обязательно поменяйте пароль:
+Минимальный вариант без своего файла (пароль передаётся флагом):
 
 ```bash
 helm install observability . -n observability --create-namespace \
@@ -192,11 +202,46 @@ helm install observability . -n observability -f examples/values-external.yaml
 * Retention задаётся глобально через `ZO_COMPACT_DATA_RETENTION_DAYS` и/или
   отдельно для стрима в UI OpenObserve.
 
+## CI/CD (GitLab)
+
+В корне лежит готовый [`.gitlab-ci.yml`](.gitlab-ci.yml):
+
+| Стадия | Что делает |
+|---|---|
+| `validate` | `helm lint --strict`, `helm template`, `kubeconform` по отрендеренным манифестам |
+| `publish` | `helm package` и push в OCI GitLab Container Registry: `oci://${CI_REGISTRY_IMAGE}/charts` |
+| `deploy` | ручной `helm upgrade --install` из OCI-чарта (только default branch) |
+
+Переменные CI/CD (Settings → CI/CD → Variables):
+
+| Переменная | Тип | Назначение |
+|---|---|---|
+| `KUBE_CONFIG` | File, protected | kubeconfig кластера для deploy |
+| `VALUES_SECRET` | File, protected | секретные значения, перекрывают `values.example.yml` |
+| `VALUES_FILE` | Variable | по умолчанию `values.example.yml` |
+| `RELEASE_NAME` / `HELM_NAMESPACE` | Variable | по умолчанию `observability` |
+| `KUBE_CONTEXT` | Variable | если в kubeconfig несколько контекстов |
+
+Содержимое `VALUES_SECRET`:
+
+```yaml
+openobserve:
+  auth:
+    ZO_ROOT_USER_PASSWORD: "<password>"
+```
+
+Требования: включён Container Registry проекта; перед релизом поднят `version`
+в `Chart.yaml` (GitLab не перезаписывает существующий OCI-тег); deploy-джоб
+запускается вручную на protected default branch.
+
+Только валидация (без push и кластера) — команды из следующего раздела.
+
 ## Проверка чарта
 
 ```bash
-helm lint .
-helm template observability . -n observability | grep -E '^kind: (StatefulSet|DaemonSet|Deployment)'
+helm lint . --strict -f values.example.yml
+helm template observability . -n observability -f values.example.yml \
+  | grep -E '^kind: (StatefulSet|DaemonSet|Deployment)'
 helm template observability . -n observability --set openobserve.enabled=false
 ```
 

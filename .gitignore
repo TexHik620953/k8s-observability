@@ -1,0 +1,11 @@
+# Local overrides with secrets (see values.example.yml).
+values.local.yml
+values.*.local.yml
+
+# helm package output (vendored subcharts in charts/*.tgz stay tracked).
+/dist/
+/k8s-observability-*.tgz
+
+# Editor/OS noise
+.DS_Store
+*.swp

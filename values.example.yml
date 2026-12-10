@@ -1,0 +1,154 @@
+# Example override file for k8s-observability.
+#
+# Use it as a starting point, do not edit values.yaml:
+#
+#   cp values.example.yml values.local.yml     # держите вне git
+#   helm upgrade --install observability . -n observability --create-namespace \
+#     -f values.local.yml
+#
+# Only keys that differ from the chart defaults need to be listed here.
+# All available settings with comments live in values.yaml.
+
+global:
+  # Отображается как k8s.cluster.name во всех логах/метриках/трейсах.
+  clusterName: "prod-eu-1"
+
+  openobserve:
+    # Базовый URL API без /api/<org> и без /v1/...
+    # Внешний OpenObserve: https://api.openobserve.ai
+    url: "http://openobserve:5080"
+    organization: "default"
+
+  # Имена таблиц в OpenObserve (stream-name header).
+  streams:
+    logs: "k8s_logs"
+    metrics: "k8s_metrics"
+    events: "k8s_events"
+    traces: "k8s_traces"
+
+  otlpAuth:
+    # Чарт создаёт Secret <secretName> с ключом OO_AUTH из openobserve.auth.*.
+    secretName: "openobserve-otlp-auth"
+    # Либо используйте существующий Secret (тогда новый не создаётся):
+    # existingSecret: "openobserve-otlp-auth"
+    existingSecret: ""
+    # Либо задайте заголовок напрямую (ingest token вместо root-пароля):
+    # authorization: "Bearer <ingest-token>"
+    authorization: ""
+
+openobserve:
+  enabled: true
+
+  auth:
+    ZO_ROOT_USER_EMAIL: "admin@example.com"
+    # ОБЯЗАТЕЛЬНО поменяйте. Не коммитьте реальный пароль в git.
+    ZO_ROOT_USER_PASSWORD: "CHANGE_ME"
+    # GitOps-вариант: пароль лежит в вашем Secret, а не в values.
+    # Тогда global.otlpAuth.authorization или existingSecret нужно задать вручную.
+    # existingRootUserSecret:
+    #   name: "openobserve-root"
+
+  persistence:
+    enabled: true
+    size: 50Gi
+    # storageClass: "local-path"   # по умолчанию — класс по умолчанию в кластере
+    # volumePermissions:
+    #   enabled: true              # для NFS/Ceph, если нет прав на запись
+
+  resources:
+    requests:
+      cpu: 500m
+      memory: 2Gi
+    limits:
+      cpu: "2"
+      memory: 4Gi
+
+  config:
+    ZO_TELEMETRY: "false"
+    ZO_COMPACT_DATA_RETENTION_DAYS: "30"
+    # ZO_WEB_URL: "https://o2.example.com"
+
+  # UI наружу. Помните: при включении добавляется blocked-metrics Deployment.
+  # ingress:
+  #   enabled: true
+  #   className: nginx
+  #   annotations:
+  #     cert-manager.io/cluster-issuer: letsencrypt-prod
+  #   hosts:
+  #     - host: o2.example.com
+  #       paths:
+  #         - path: /
+  #           pathType: Prefix
+  #   tls:
+  #     - secretName: o2-example-tls
+  #       hosts:
+  #         - o2.example.com
+  ingress:
+    enabled: false
+
+  # Требует CRD Prometheus Operator.
+  serviceMonitor:
+    enabled: false
+
+otel-agent:
+  # Собирать логи и метрики со всех нод, включая tainted control-plane.
+  tolerations:
+    - operator: Exists
+
+  # nodeSelector:
+  #   role: worker
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 192Mi
+    limits:
+      cpu: "1"
+      memory: 768Mi
+
+  presets:
+    logsCollection:
+      enabled: true
+      # true = переживает рестарт агента без потери логов,
+      # но требует root и hostPath /var/lib/otelcol.
+      storeCheckpoints: false
+    kubeletMetrics:
+      enabled: true
+    kubernetesAttributes:
+      enabled: true
+      extractAllPodLabels: false
+      extractAllPodAnnotations: false
+    hostMetrics:
+      # CPU/диск/сеть самих нод. Увеличьте лимиты памяти при включении.
+      enabled: false
+
+  # Пример своих процессоров: выкинуть DEBUG и шум kube-system.
+  # Списки в pipelines заменяются целиком, карты processors/exporters — домешиваются.
+  # alternateConfig:
+  #   processors:
+  #     filter/noise:
+  #       logs:
+  #         log_record:
+  #           - 'severity_text == "DEBUG"'
+  #           - 'resource.attributes["k8s.namespace.name"] == "kube-system"'
+  #   service:
+  #     pipelines:
+  #       logs:
+  #         processors:
+  #           - memory_limiter
+  #           - k8s_attributes
+  #           - filter/noise
+  #           - resource/cluster
+  #           - batch
+
+otel-cluster:
+  # Всегда 1: события Kubernetes начнут дублироваться при большем числе реплик.
+  replicaCount: 1
+
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 300m
+      memory: 512Mi
