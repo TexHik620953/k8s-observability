@@ -103,9 +103,11 @@ spec:
             - name: varlogpods
               mountPath: /var/log/pods
               readOnly: true
+            {{- if $a.logs.mountDockerContainers }}
             - name: varlibdockercontainers
               mountPath: /var/lib/docker/containers
               readOnly: true
+            {{- end }}
             {{- end }}
             {{- if $a.logs.storeCheckpoints }}
             - name: varlibotelcol
@@ -131,9 +133,11 @@ spec:
         - name: varlogpods
           hostPath:
             path: /var/log/pods
+        {{- if $a.logs.mountDockerContainers }}
         - name: varlibdockercontainers
           hostPath:
             path: /var/lib/docker/containers
+        {{- end }}
         {{- end }}
         {{- if $a.logs.storeCheckpoints }}
         - name: varlibotelcol

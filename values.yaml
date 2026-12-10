@@ -182,6 +182,10 @@ otelAgent:
     startAt: end
     # -- Skip the agent's own logs (recommended).
     includeCollectorLogs: false
+    # -- Mount /var/lib/docker/containers. Needed only for Docker/cri-dockerd
+    # runtimes (Kubernetes <= 1.23). On containerd/CRI-O the default false is
+    # correct and avoids depending on a directory that may not exist.
+    mountDockerContainers: false
     # -- Survive agent restarts without losing logs. Requires root and a
     # hostPath (/var/lib/otelcol); namespace must allow privileged pods.
     storeCheckpoints: false

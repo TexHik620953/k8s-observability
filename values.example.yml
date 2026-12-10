@@ -122,6 +122,8 @@ otelAgent:
     # true = переживает рестарт агента без потери логов,
     # но требует root и hostPath /var/lib/otelcol.
     storeCheckpoints: false
+    # Только для Docker/cri-dockerd (K8s <= 1.23). На containerd оставьте false.
+    mountDockerContainers: false
     # Не собирать логи из этих namespace:
     excludeNamespaces: []
 

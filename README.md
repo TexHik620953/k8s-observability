@@ -40,6 +40,23 @@
   событие запишется N раз и все агенты будут одновременно нагружать API-сервер.
   Поэтому `replicas` жёстко равен 1 и не вынесен в values.
 
+## Совместимость
+
+- **Kubernetes >= 1.24.** Шаблоны используют только стабильные API, доступные
+  в 1.24 (`apps/v1`, `networking.k8s.io/v1`, `rbac.authorization.k8s.io/v1`).
+- Kubernetes 1.24 — EOL (с мая 2023): чарт работает, но кластер не получает
+  security-обновлений. По возможности обновите кластер.
+- Helm 3.12+ (проверено на 3.22 и 4.2).
+- 1.24+ не содержит dockershim. На containerd/CRI-O оставляйте
+  `otelAgent.logs.mountDockerContainers: false` (по умолчанию). Если используете
+  cri-dockerd, включите `true`, чтобы смонтировать `/var/lib/docker/containers`.
+- Pod Security Admission в 1.24 работает (beta), но агенту нужен hostPath:
+  `kubectl label ns observability pod-security.kubernetes.io/enforce=privileged`.
+- Коллектор собран с более новым client-go, чем API 1.24. Используемые ресурсы
+  (pods, nodes, events.k8s.io/v1, deployments, HPA v2 и т.д.) в 1.24 есть, но
+  официальный skew не гарантирован — первый запуск лучше проверить в тестовом
+  namespace.
+
 ## Установка
 
 ```bash
@@ -170,6 +187,7 @@ helm install observability . -n observability -f examples/values-external.yaml
 | `openobserve.ingress.enabled` | `false` | публикация UI (нужен `hosts`) |
 | `otelAgent.hostPort` | `true` | 4317/4318 на каждой ноде |
 | `otelAgent.logs.enabled` | `true` | сбор логов контейнеров |
+| `otelAgent.logs.mountDockerContainers` | `false` | монтировать `/var/lib/docker/containers` (только Docker/cri-dockerd) |
 | `otelAgent.logs.storeCheckpoints` | `false` | чекпоинты логов (root + hostPath) |
 | `otelAgent.logs.excludeNamespaces` | `[]` | не собирать логи из namespace |
 | `otelAgent.kubeletMetrics.enabled` | `true` | метрики подов/нод с kubelet |

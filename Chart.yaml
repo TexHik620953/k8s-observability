@@ -8,7 +8,7 @@ type: application
 version: 0.2.0
 # OpenObserve version shipped in values.yaml.
 appVersion: "1.1.2"
-kubeVersion: ">=1.25.0-0"
+kubeVersion: ">=1.24.0-0"
 keywords:
   - observability
   - opentelemetry
