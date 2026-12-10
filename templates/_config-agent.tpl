@@ -5,7 +5,7 @@ applications can send telemetry to the agent.
 */}}
 {{- define "k8s-observability.agentConfig" -}}
 {{- $a := .Values.otelAgent -}}
-{{- $base := include "k8s-observability.otlpEndpoint" . -}}
+{{- $base := include "k8s-observability.otlpApiEndpoint" . -}}
 extensions:
   health_check:
     endpoint: ${env:MY_POD_IP}:13133
@@ -134,19 +134,19 @@ processors:
 exporters:
   otlp_http/openobserve_logs:
     endpoint: {{ $base | quote }}
-    encoding: json
+    encoding: {{ include "k8s-observability.otlpEncoding" . }}
     headers:
       Authorization: ${env:OO_AUTH}
       stream-name: {{ .Values.streams.logs | quote }}
   otlp_http/openobserve_metrics:
     endpoint: {{ $base | quote }}
-    encoding: json
+    encoding: {{ include "k8s-observability.otlpEncoding" . }}
     headers:
       Authorization: ${env:OO_AUTH}
       stream-name: {{ .Values.streams.metrics | quote }}
   otlp_http/openobserve_traces:
     endpoint: {{ $base | quote }}
-    encoding: json
+    encoding: {{ include "k8s-observability.otlpEncoding" . }}
     headers:
       Authorization: ${env:OO_AUTH}
       stream-name: {{ .Values.streams.traces | quote }}

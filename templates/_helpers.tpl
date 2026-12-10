@@ -118,6 +118,24 @@ OpenObserve API base URL (without /api/<org>).
 {{- end -}}
 
 {{/*
+Full OTLP API base URL including /api/<org>. The otlp_http exporter appends
+/v1/<signal> to this value.
+*/}}
+{{- define "k8s-observability.otlpApiEndpoint" -}}
+{{- printf "%s/api/%s" (include "k8s-observability.otlpEndpoint" .) .Values.organization -}}
+{{- end -}}
+
+{{/*
+OTLP HTTP encoding: proto (default) or json.
+*/}}
+{{- define "k8s-observability.otlpEncoding" -}}
+{{- if not (has .Values.otlpEncoding (list "proto" "json")) -}}
+{{- fail "otlpEncoding must be \"proto\" or \"json\"" -}}
+{{- end -}}
+{{- .Values.otlpEncoding -}}
+{{- end -}}
+
+{{/*
 Secret with OpenObserve root credentials (created by the chart or existing).
 */}}
 {{- define "k8s-observability.openobserve.rootSecretName" -}}

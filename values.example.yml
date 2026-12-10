@@ -24,6 +24,9 @@ streams:
   events: "k8s_events"
   traces: "k8s_traces"
 
+# proto (по умолчанию) или json. Для OpenObserve надёжнее proto.
+otlpEncoding: "proto"
+
 auth:
   email: "admin@example.com"
   # ОБЯЗАТЕЛЬНО поменяйте. OpenObserve требует 8-128 символов, lowercase,

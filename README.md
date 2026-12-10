@@ -111,13 +111,17 @@ kubectl -n observability get secret observability-openobserve \
 | Сигнал | Источник | Стрим по умолчанию |
 |---|---|---|
 | логи контейнеров + OTLP-логи приложений | `otel-agent` | `k8s_logs` |
-| метрики подов/нод + OTLP-метрики приложений | `otel-agent` | `k8s_metrics` |
+| метрики подов/нод + OTLP-метрики приложений | `otel-agent` | стрим на каждое имя метрики (`k8s_pod_phase`, `kubelet_*`, ...) |
 | события Kubernetes | `otel-cluster` | `k8s_events` |
-| cluster-метрики | `otel-cluster` | `k8s_metrics` |
+| cluster-метрики | `otel-cluster` | стрим на каждое имя метрики (`k8s_deployment_desired`, ...) |
 | трейсы приложений | `otel-agent` | `k8s_traces` |
 
-Каждый сигнал уходит своим экспортёром с заголовком `stream-name`, поэтому
-таблицы в OpenObserve предсказуемы. Имена переопределяются:
+Для логов, событий и трейсов имя таблицы задаёт заголовок `stream-name`.
+OpenObserve для OTLP-метрик создаёт отдельный стрим на каждое имя метрики,
+поэтому `streams.metrics` — только подсказка, а не имя таблицы. В UI смотрите
+раздел **Metrics** и выбирайте нужную метрику.
+
+Имена стримов логов/событий/трейсов можно переопределить:
 
 ```yaml
 streams:
@@ -175,6 +179,7 @@ helm install observability . -n observability -f examples/values-external.yaml
 | `openobserveUrl` | `""` | базовый URL API; пусто = встроенный OpenObserve |
 | `organization` | `default` | организация-получатель |
 | `streams.*` | `k8s_*` | имена таблиц |
+| `otlpEncoding` | `proto` | формат OTLP HTTP: `proto` или `json` |
 | `auth.email` / `auth.password` | `admin@example.com` / `ChangeMe-123!` | root-пользователь OpenObserve (пароль обязан быть сильным) |
 | `auth.existingSecret` | `""` | свой Secret с root-кредами |
 | `auth.otlp.authorization` | `""` | заголовок для коллекторов; пусто = Basic |

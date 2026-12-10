@@ -5,7 +5,7 @@ exactly one replica, so no leader election is needed.
 */}}
 {{- define "k8s-observability.clusterConfig" -}}
 {{- $c := .Values.otelCluster -}}
-{{- $base := include "k8s-observability.otlpEndpoint" . -}}
+{{- $base := include "k8s-observability.otlpApiEndpoint" . -}}
 extensions:
   health_check:
     endpoint: ${env:MY_POD_IP}:13133
@@ -40,7 +40,7 @@ exporters:
   {{- if $c.events.enabled }}
   otlp_http/openobserve_events:
     endpoint: {{ $base | quote }}
-    encoding: json
+    encoding: {{ include "k8s-observability.otlpEncoding" . }}
     headers:
       Authorization: ${env:OO_AUTH}
       stream-name: {{ .Values.streams.events | quote }}
@@ -48,7 +48,7 @@ exporters:
   {{- if $c.clusterMetrics.enabled }}
   otlp_http/openobserve_metrics:
     endpoint: {{ $base | quote }}
-    encoding: json
+    encoding: {{ include "k8s-observability.otlpEncoding" . }}
     headers:
       Authorization: ${env:OO_AUTH}
       stream-name: {{ .Values.streams.metrics | quote }}

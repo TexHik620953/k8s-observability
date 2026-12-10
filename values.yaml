@@ -25,13 +25,18 @@ organization: "default"
 # Set it when openobserve.enabled=false (cloud or another cluster).
 openobserveUrl: ""
 
-# -- Stream (table) names in OpenObserve. Each signal gets its own exporter and
-# sets the "stream-name" header, so tables are predictable.
+# -- Stream (table) names in OpenObserve. Logs, events and traces use the
+# "stream-name" header. For OTLP metrics OpenObserve creates a stream per
+# metric name (e.g. k8s_pod_phase), so streams.metrics is only a header hint.
 streams:
   logs: "k8s_logs"
   metrics: "k8s_metrics"
   events: "k8s_events"
   traces: "k8s_traces"
+
+# -- OTLP HTTP payload encoding: "proto" (recommended, OTLP default) or "json".
+# OpenObserve supports both; protobuf avoids strict JSON parser edge cases.
+otlpEncoding: "proto"
 
 auth:
   # -- Root user of the bundled OpenObserve. CHANGE THE PASSWORD.

@@ -36,9 +36,9 @@ Applications can send OTLP to the local agent:
 
 Streams in OpenObserve:
   logs    -> {{ .Values.streams.logs }}
-  metrics -> {{ .Values.streams.metrics }}
   events  -> {{ .Values.streams.events }}
   traces  -> {{ .Values.streams.traces }}
+  metrics -> отдельный стрим на каждое имя метрики (раздел Metrics в UI)
 
 Credentials are read from Secret {{ include "k8s-observability.otlpAuthSecretName" . }}.
 After rotating the password in values, run:
