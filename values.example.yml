@@ -9,51 +9,47 @@
 # Only keys that differ from the chart defaults need to be listed here.
 # All available settings with comments live in values.yaml.
 
-global:
-  # Отображается как k8s.cluster.name во всех логах/метриках/трейсах.
-  clusterName: "prod-eu-1"
+# Отображается как k8s.cluster.name во всех логах/метриках/трейсах.
+clusterName: "prod-eu-1"
 
-  openobserve:
-    # Базовый URL API без /api/<org> и без /v1/...
-    # Внешний OpenObserve: https://api.openobserve.ai
-    url: "http://openobserve:5080"
-    organization: "default"
+# Пусто = встроенный OpenObserve (http://<release>-openobserve:5080).
+# Для внешнего: https://api.openobserve.ai
+openobserveUrl: ""
 
-  # Имена таблиц в OpenObserve (stream-name header).
-  streams:
-    logs: "k8s_logs"
-    metrics: "k8s_metrics"
-    events: "k8s_events"
-    traces: "k8s_traces"
+organization: "default"
 
-  otlpAuth:
-    # Чарт создаёт Secret <secretName> с ключом OO_AUTH из openobserve.auth.*.
-    secretName: "openobserve-otlp-auth"
-    # Либо используйте существующий Secret (тогда новый не создаётся):
-    # existingSecret: "openobserve-otlp-auth"
-    existingSecret: ""
-    # Либо задайте заголовок напрямую (ingest token вместо root-пароля):
+streams:
+  logs: "k8s_logs"
+  metrics: "k8s_metrics"
+  events: "k8s_events"
+  traces: "k8s_traces"
+
+auth:
+  email: "admin@example.com"
+  # ОБЯЗАТЕЛЬНО поменяйте. OpenObserve требует 8-128 символов, lowercase,
+  # uppercase, цифру и спецсимвол (чарт проверяет это при рендере).
+  # Не коммитьте реальный пароль в git.
+  password: "ChangeMe-123!"
+  # GitOps-вариант: пароль в своём Secret, а не в values.
+  # В этом случае заголовок для коллекторов нужно задать явно:
+  # existingSecret: "openobserve-root"
+  existingSecret: ""
+  otlp:
+    # Пусто = Basic из auth.email/auth.password.
+    # Для production лучше ingest token:
     # authorization: "Bearer <ingest-token>"
     authorization: ""
+    # Либо свой Secret с ключом OO_AUTH:
+    # existingSecret: "openobserve-otlp-auth"
+    existingSecret: ""
 
 openobserve:
   enabled: true
-
-  auth:
-    ZO_ROOT_USER_EMAIL: "admin@example.com"
-    # ОБЯЗАТЕЛЬНО поменяйте. Не коммитьте реальный пароль в git.
-    ZO_ROOT_USER_PASSWORD: "CHANGE_ME"
-    # GitOps-вариант: пароль лежит в вашем Secret, а не в values.
-    # Тогда global.otlpAuth.authorization или existingSecret нужно задать вручную.
-    # existingRootUserSecret:
-    #   name: "openobserve-root"
 
   persistence:
     enabled: true
     size: 50Gi
     # storageClass: "local-path"   # по умолчанию — класс по умолчанию в кластере
-    # volumePermissions:
-    #   enabled: true              # для NFS/Ceph, если нет прав на запись
 
   resources:
     requests:
@@ -63,34 +59,49 @@ openobserve:
       cpu: "2"
       memory: 4Gi
 
-  config:
-    ZO_TELEMETRY: "false"
-    ZO_COMPACT_DATA_RETENTION_DAYS: "30"
-    # ZO_WEB_URL: "https://o2.example.com"
+  # Максимальный retention, дни. Per-stream retention — в UI OpenObserve.
+  retentionDays: 30
 
-  # UI наружу. Помните: при включении добавляется blocked-metrics Deployment.
-  # ingress:
-  #   enabled: true
-  #   className: nginx
-  #   annotations:
-  #     cert-manager.io/cluster-issuer: letsencrypt-prod
-  #   hosts:
-  #     - host: o2.example.com
-  #       paths:
-  #         - path: /
-  #           pathType: Prefix
-  #   tls:
-  #     - secretName: o2-example-tls
-  #       hosts:
-  #         - o2.example.com
+  # Любые ZO_* поверх минимального набора. Пример для S3-хранилища:
+  # config:
+  #   ZO_LOCAL_MODE_STORAGE: "s3"
+  #   ZO_S3_PROVIDER: "s3"
+  #   ZO_S3_BUCKET_NAME: "o2-data"
+  #   ZO_S3_REGION_NAME: "eu-central-1"
+  #   ZO_S3_SERVER_URL: "http://minio:9000"
+  config: {}
+
+  # Секреты для S3 (значения не попадут в ConfigMap):
+  # extraEnv:
+  #   - name: ZO_S3_ACCESS_KEY
+  #     valueFrom:
+  #       secretKeyRef:
+  #         name: o2-s3
+  #         key: access-key
+  #   - name: ZO_S3_SECRET_KEY
+  #     valueFrom:
+  #       secretKeyRef:
+  #         name: o2-s3
+  #         key: secret-key
+  extraEnv: []
+
+  # UI наружу. Без hosts ingress не рендерится (будет ошибка).
   ingress:
     enabled: false
+    className: ""
+    annotations: {}
+    hosts: []
+    # hosts:
+    #   - host: o2.example.com
+    #     paths:
+    #       - path: /
+    #         pathType: Prefix
+    # tls:
+    #   - secretName: o2-example-tls
+    #     hosts: [o2.example.com]
+    tls: []
 
-  # Требует CRD Prometheus Operator.
-  serviceMonitor:
-    enabled: false
-
-otel-agent:
+otelAgent:
   # Собирать логи и метрики со всех нод, включая tainted control-plane.
   tolerations:
     - operator: Exists
@@ -106,31 +117,35 @@ otel-agent:
       cpu: "1"
       memory: 768Mi
 
-  presets:
-    logsCollection:
-      enabled: true
-      # true = переживает рестарт агента без потери логов,
-      # но требует root и hostPath /var/lib/otelcol.
-      storeCheckpoints: false
-    kubeletMetrics:
-      enabled: true
-    kubernetesAttributes:
-      enabled: true
-      extractAllPodLabels: false
-      extractAllPodAnnotations: false
-    hostMetrics:
-      # CPU/диск/сеть самих нод. Увеличьте лимиты памяти при включении.
-      enabled: false
+  logs:
+    enabled: true
+    # true = переживает рестарт агента без потери логов,
+    # но требует root и hostPath /var/lib/otelcol.
+    storeCheckpoints: false
+    # Не собирать логи из этих namespace:
+    excludeNamespaces: []
 
-  # Пример своих процессоров: выкинуть DEBUG и шум kube-system.
-  # Списки в pipelines заменяются целиком, карты processors/exporters — домешиваются.
-  # alternateConfig:
+  kubeletMetrics:
+    enabled: true
+    interval: 20s
+
+  hostMetrics:
+    # CPU/диск/сеть самих нод. Увеличьте лимиты памяти при включении.
+    enabled: false
+
+  kubernetesAttributes:
+    enabled: true
+    extractAllPodLabels: false
+    extractAllPodAnnotations: false
+
+  # Пример своих компонентов: выкинуть DEBUG.
+  # Списки (processors, receivers) заменяются целиком, карты — домешиваются.
+  # extraConfig:
   #   processors:
   #     filter/noise:
   #       logs:
   #         log_record:
   #           - 'severity_text == "DEBUG"'
-  #           - 'resource.attributes["k8s.namespace.name"] == "kube-system"'
   #   service:
   #     pipelines:
   #       logs:
@@ -140,11 +155,9 @@ otel-agent:
   #           - filter/noise
   #           - resource/cluster
   #           - batch
+  extraConfig: {}
 
-otel-cluster:
-  # Всегда 1: события Kubernetes начнут дублироваться при большем числе реплик.
-  replicaCount: 1
-
+otelCluster:
   resources:
     requests:
       cpu: 50m
@@ -152,3 +165,10 @@ otel-cluster:
     limits:
       cpu: 300m
       memory: 512Mi
+
+  # События Kubernetes (events.k8s.io) и cluster-метрики. Отключить оба нельзя:
+  # у коллектора не останется пайплайнов.
+  events:
+    enabled: true
+  clusterMetrics:
+    enabled: true

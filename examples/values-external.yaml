@@ -6,15 +6,15 @@
 #   helm install observability . -n observability -f examples/values-external.yaml
 #
 # Alternatively drop the Secret and set the header inline:
-#   global.otlpAuth.authorization: "Bearer <ingest-token>"
+#   auth.otlp.authorization: "Bearer <ingest-token>"
 
 openobserve:
   enabled: false
 
-global:
-  clusterName: production
-  openobserve:
-    url: https://api.openobserve.ai
-    organization: my-org
-  otlpAuth:
+clusterName: production
+openobserveUrl: https://api.openobserve.ai
+organization: my-org
+
+auth:
+  otlp:
     existingSecret: openobserve-cloud-auth

@@ -1,42 +1,47 @@
+{{- $ooName := include "k8s-observability.openobserve.fullname" . }}
+{{- $agentName := include "k8s-observability.agent.fullname" . }}
+{{- $clusterName := include "k8s-observability.cluster.fullname" . }}
 {{- if .Values.openobserve.enabled }}
-OpenObserve (UI + storage) is available inside the cluster:
+OpenObserve (UI + storage):
 
-  kubectl -n {{ .Release.Namespace }} port-forward svc/openobserve 5080:5080
-  # then open http://localhost:5080
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ $ooName }} {{ .Values.openobserve.service.httpPort }}:{{ .Values.openobserve.service.httpPort }}
+  # then open http://localhost:{{ .Values.openobserve.service.httpPort }}
 
-  E-mail: {{ dig "auth" "ZO_ROOT_USER_EMAIL" "admin@example.com" .Values.openobserve }}
+  E-mail: {{ .Values.auth.email }}
   Password:
-    kubectl -n {{ .Release.Namespace }} get secret openobserve \
-      -o jsonpath='{.data.ZO_ROOT_USER_PASSWORD}' | base64 -d
+  {{- if .Values.auth.existingSecret }}
+    kubectl -n {{ .Release.Namespace }} get secret {{ .Values.auth.existingSecret }} \
+      -o jsonpath='{.data.{{ .Values.auth.passwordKey }}}' | base64 -d
+  {{- else }}
+    kubectl -n {{ .Release.Namespace }} get secret {{ $ooName }} \
+      -o jsonpath='{.data.{{ .Values.auth.passwordKey }}}' | base64 -d
+  {{- end }}
+
+  OpenObserve requires 8-128 chars with lowercase, uppercase, digit and a
+  special character. The chart refuses to render a weaker password.
 {{- else }}
 Bundled OpenObserve is disabled; the collectors send data to:
-  {{ .Values.global.openobserve.url }}/api/{{ .Values.global.openobserve.organization }}
+  {{ include "k8s-observability.otlpEndpoint" . }}/api/{{ .Values.organization }}
 {{- end }}
 
 Collectors:
-  DaemonSet  {{ .Release.Name }}-otel-agent   (logs, pod/node metrics, OTLP receiver)
-  Deployment {{ .Release.Name }}-otel-cluster (Kubernetes events, cluster metrics)
+  DaemonSet  {{ $agentName }}
+  Deployment {{ $clusterName }}
 
   kubectl -n {{ .Release.Namespace }} get ds,deploy,pods
 
 Applications can send OTLP to the local agent:
-  {{ .Release.Name }}-otel-agent.{{ .Release.Namespace }}.svc:4317  (gRPC)
-  {{ .Release.Name }}-otel-agent.{{ .Release.Namespace }}.svc:4318  (HTTP)
+  {{ $agentName }}.{{ .Release.Namespace }}.svc:{{ .Values.otelAgent.ports.otlp }}  (gRPC)
+  {{ $agentName }}.{{ .Release.Namespace }}.svc:{{ .Values.otelAgent.ports.otlpHttp }}  (HTTP)
 
 Streams in OpenObserve:
-  logs    -> {{ .Values.global.streams.logs }}
-  metrics -> {{ .Values.global.streams.metrics }}
-  events  -> {{ .Values.global.streams.events }}
-  traces  -> {{ .Values.global.streams.traces }}
-{{- if .Values.openobserve.enabled }}
+  logs    -> {{ .Values.streams.logs }}
+  metrics -> {{ .Values.streams.metrics }}
+  events  -> {{ .Values.streams.events }}
+  traces  -> {{ .Values.streams.traces }}
 
-If you did not change the default password, do it now. Prefer changing it in
-values and running "helm upgrade": the collectors read the Authorization header
-from a Secret, so after rotating credentials restart them:
+Credentials are read from Secret {{ include "k8s-observability.otlpAuthSecretName" . }}.
+After rotating the password in values, run:
 
-  kubectl -n {{ .Release.Namespace }} rollout restart ds/{{ .Release.Name }}-otel-agent
-  kubectl -n {{ .Release.Namespace }} rollout restart deploy/{{ .Release.Name }}-otel-cluster
-
-Changing the password only in the OpenObserve UI will break ingestion after the
-collector pods restart, because the chart-generated header still has the old one.
-{{- end }}
+  helm upgrade ...
+  kubectl -n {{ .Release.Namespace }} rollout restart ds/{{ $agentName }} deploy/{{ $clusterName }}

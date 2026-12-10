@@ -1,0 +1,24 @@
+{{- if .Values.openobserve.enabled }}
+{{- $cfg := dict
+      "ZO_DATA_DIR" "/data"
+      "ZO_LOCAL_MODE" "true"
+      "ZO_LOCAL_MODE_STORAGE" "disk"
+      "ZO_META_STORE" "sqlite"
+      "ZO_HTTP_PORT" (toString .Values.openobserve.service.httpPort)
+      "ZO_GRPC_PORT" (toString .Values.openobserve.service.grpcPort)
+      "ZO_TELEMETRY" "false"
+      "ZO_COMPACT_DATA_RETENTION_DAYS" (toString .Values.openobserve.retentionDays)
+}}
+{{- $cfg = mustMergeOverwrite $cfg (deepCopy (.Values.openobserve.config | default dict)) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "k8s-observability.openobserve.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "k8s-observability.openobserve.labels" . | nindent 4 }}
+data:
+  {{- range $key, $value := $cfg }}
+  {{ $key }}: {{ $value | toString | quote }}
+  {{- end }}
+{{- end }}

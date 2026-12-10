@@ -1,0 +1,168 @@
+{{- if .Values.otelAgent.enabled }}
+{{- $a := .Values.otelAgent }}
+{{- $sc := deepCopy ($a.securityContext | default dict) }}
+{{- if and $a.logs.storeCheckpoints (not (hasKey $sc "runAsUser")) }}
+{{- $_ := set $sc "runAsUser" 0 }}
+{{- end }}
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ include "k8s-observability.agent.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "k8s-observability.agent.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "k8s-observability.agent.selectorLabels" . | nindent 6 }}
+  {{- with $a.updateStrategy }}
+  updateStrategy:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/otel-agent/configmap.yaml") . | sha256sum }}
+        checksum/auth: {{ printf "%s/%s/%s/%s" (include "k8s-observability.otlpAuthSecretName" .) .Values.auth.otlp.authorization .Values.auth.email .Values.auth.password | sha256sum }}
+      labels:
+        {{- include "k8s-observability.agent.labels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "k8s-observability.agent.fullname" . }}
+      automountServiceAccountToken: true
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $a.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: otel-agent
+          image: "{{ $a.image.repository }}:{{ $a.image.tag }}"
+          imagePullPolicy: {{ $a.image.pullPolicy }}
+          args:
+            - --config=/conf/relay.yaml
+          {{- with $sc }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - name: otlp
+              containerPort: {{ $a.ports.otlp }}
+              protocol: TCP
+              {{- if $a.hostPort }}
+              hostPort: {{ $a.ports.otlp }}
+              {{- end }}
+            - name: otlp-http
+              containerPort: {{ $a.ports.otlpHttp }}
+              protocol: TCP
+              {{- if $a.hostPort }}
+              hostPort: {{ $a.ports.otlpHttp }}
+              {{- end }}
+          env:
+            - name: MY_POD_IP
+              valueFrom:
+                fieldRef:
+                  apiVersion: v1
+                  fieldPath: status.podIP
+            - name: K8S_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: K8S_NODE_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+            {{- with $a.gomemlimit }}
+            - name: GOMEMLIMIT
+              value: {{ . | quote }}
+            {{- end }}
+            - name: OO_AUTH
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "k8s-observability.otlpAuthSecretName" . }}
+                  key: OO_AUTH
+            {{- with $a.extraEnvs }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 13133
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 13133
+          resources:
+            {{- toYaml $a.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /conf
+            {{- if $a.logs.enabled }}
+            - name: varlogpods
+              mountPath: /var/log/pods
+              readOnly: true
+            - name: varlibdockercontainers
+              mountPath: /var/lib/docker/containers
+              readOnly: true
+            {{- end }}
+            {{- if $a.logs.storeCheckpoints }}
+            - name: varlibotelcol
+              mountPath: /var/lib/otelcol
+            {{- end }}
+            {{- if $a.hostMetrics.enabled }}
+            - name: hostfs
+              mountPath: /hostfs
+              readOnly: true
+              mountPropagation: HostToContainer
+            {{- end }}
+            {{- with $a.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "k8s-observability.agent.fullname" . }}
+            items:
+              - key: relay.yaml
+                path: relay.yaml
+        {{- if $a.logs.enabled }}
+        - name: varlogpods
+          hostPath:
+            path: /var/log/pods
+        - name: varlibdockercontainers
+          hostPath:
+            path: /var/lib/docker/containers
+        {{- end }}
+        {{- if $a.logs.storeCheckpoints }}
+        - name: varlibotelcol
+          hostPath:
+            path: /var/lib/otelcol
+            type: DirectoryOrCreate
+        {{- end }}
+        {{- if $a.hostMetrics.enabled }}
+        - name: hostfs
+          hostPath:
+            path: /
+        {{- end }}
+        {{- with $a.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with $a.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $a.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $a.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $a.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ $a.terminationGracePeriodSeconds }}
+{{- end }}

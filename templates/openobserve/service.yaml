@@ -1,0 +1,26 @@
+{{- if .Values.openobserve.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "k8s-observability.openobserve.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "k8s-observability.openobserve.labels" . | nindent 4 }}
+  {{- with .Values.openobserve.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.openobserve.service.type }}
+  selector:
+    {{- include "k8s-observability.openobserve.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.openobserve.service.httpPort }}
+      targetPort: http
+      protocol: TCP
+    - name: grpc
+      port: {{ .Values.openobserve.service.grpcPort }}
+      targetPort: grpc
+      protocol: TCP
+{{- end }}

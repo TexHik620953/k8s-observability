@@ -1,0 +1,27 @@
+{{- if and .Values.otelAgent.enabled .Values.otelAgent.service.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "k8s-observability.agent.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "k8s-observability.agent.labels" . | nindent 4 }}
+  {{- with .Values.otelAgent.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.otelAgent.service.type }}
+  selector:
+    {{- include "k8s-observability.agent.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: otlp
+      port: {{ .Values.otelAgent.ports.otlp }}
+      targetPort: otlp
+      protocol: TCP
+      appProtocol: grpc
+    - name: otlp-http
+      port: {{ .Values.otelAgent.ports.otlpHttp }}
+      targetPort: otlp-http
+      protocol: TCP
+{{- end }}

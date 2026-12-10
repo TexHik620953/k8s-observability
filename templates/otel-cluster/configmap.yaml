@@ -1,0 +1,17 @@
+{{- if .Values.otelCluster.enabled }}
+{{- if and (not .Values.otelCluster.events.enabled) (not .Values.otelCluster.clusterMetrics.enabled) }}
+{{- fail "otelCluster needs events.enabled or clusterMetrics.enabled (otherwise it has no pipelines)" }}
+{{- end }}
+{{- $cfg := include "k8s-observability.clusterConfig" . | fromYaml }}
+{{- $cfg = mustMergeOverwrite $cfg (deepCopy (.Values.otelCluster.extraConfig | default dict)) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "k8s-observability.cluster.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "k8s-observability.cluster.labels" . | nindent 4 }}
+data:
+  relay.yaml: |
+    {{- toYaml $cfg | nindent 4 }}
+{{- end }}

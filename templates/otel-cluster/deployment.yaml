@@ -1,0 +1,99 @@
+{{- if .Values.otelCluster.enabled }}
+{{- $c := .Values.otelCluster }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "k8s-observability.cluster.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "k8s-observability.cluster.labels" . | nindent 4 }}
+spec:
+  # Always one replica: events would be duplicated otherwise.
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- include "k8s-observability.cluster.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/otel-cluster/configmap.yaml") . | sha256sum }}
+        checksum/auth: {{ printf "%s/%s/%s/%s" (include "k8s-observability.otlpAuthSecretName" .) .Values.auth.otlp.authorization .Values.auth.email .Values.auth.password | sha256sum }}
+      labels:
+        {{- include "k8s-observability.cluster.labels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "k8s-observability.cluster.fullname" . }}
+      automountServiceAccountToken: true
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $c.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: otel-cluster
+          image: "{{ $c.image.repository }}:{{ $c.image.tag }}"
+          imagePullPolicy: {{ $c.image.pullPolicy }}
+          args:
+            - --config=/conf/relay.yaml
+          {{- with $c.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          env:
+            - name: MY_POD_IP
+              valueFrom:
+                fieldRef:
+                  apiVersion: v1
+                  fieldPath: status.podIP
+            {{- with $c.gomemlimit }}
+            - name: GOMEMLIMIT
+              value: {{ . | quote }}
+            {{- end }}
+            - name: OO_AUTH
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "k8s-observability.otlpAuthSecretName" . }}
+                  key: OO_AUTH
+            {{- with $c.extraEnvs }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 13133
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 13133
+          resources:
+            {{- toYaml $c.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /conf
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "k8s-observability.cluster.fullname" . }}
+            items:
+              - key: relay.yaml
+                path: relay.yaml
+      {{- with $c.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $c.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $c.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $c.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ $c.terminationGracePeriodSeconds }}
+{{- end }}

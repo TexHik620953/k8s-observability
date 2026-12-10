@@ -3,9 +3,10 @@ name: k8s-observability
 description: >-
   Minimal Kubernetes observability stack: OpenObserve (standalone),
   an OpenTelemetry Collector agent DaemonSet and a cluster-level collector.
+  Self-contained: no chart dependencies.
 type: application
-version: 0.1.0
-# OpenObserve version shipped with openobserve-standalone 1.1.11.
+version: 0.2.0
+# OpenObserve version shipped in values.yaml.
 appVersion: "1.1.2"
 kubeVersion: ">=1.25.0-0"
 keywords:
@@ -15,22 +16,3 @@ keywords:
   - logs
   - metrics
   - traces
-dependencies:
-  # Storage + UI. Pinned; the chart is vendored under charts/ so installs work offline.
-  - name: openobserve-standalone
-    alias: openobserve
-    version: 1.1.11
-    repository: https://charts.openobserve.ai
-    condition: openobserve.enabled
-  # Per-node agent (DaemonSet): container logs, kubelet metrics, OTLP receiver.
-  - name: opentelemetry-collector
-    alias: otel-agent
-    version: 0.184.3
-    repository: https://open-telemetry.github.io/opentelemetry-helm-charts
-    condition: otel-agent.enabled
-  # Single cluster-level collector (Deployment): Kubernetes events and cluster metrics.
-  - name: opentelemetry-collector
-    alias: otel-cluster
-    version: 0.184.3
-    repository: https://open-telemetry.github.io/opentelemetry-helm-charts
-    condition: otel-cluster.enabled

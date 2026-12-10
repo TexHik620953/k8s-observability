@@ -1,11 +1,12 @@
 # k8s-observability
 
 Минимальный, но гибкий Helm-чарт: OpenObserve + два OpenTelemetry Collector'а.
+Все манифесты — свои шаблоны в этом репозитории, без внешних чартов и архивов.
 В кластере появляются ровно три типа подов.
 
 | Компонент | Тип | Реплик | Задачи |
 |---|---|---|---|
-| `openobserve` | StatefulSet | 1 | приём OTLP (logs/metrics/traces), хранение на PVC, UI, поиск, дашборды |
+| `<release>-openobserve` | StatefulSet | 1 | приём OTLP (logs/metrics/traces), хранение на PVC, UI, поиск, дашборды |
 | `<release>-otel-agent` | DaemonSet | по 1 на ноду | логи контейнеров (`/var/log/pods`), CPU/RAM подов и нод (kubelet :10250), OTLP-приёмник для приложений |
 | `<release>-otel-cluster` | Deployment | строго 1 | события Kubernetes API (`events.k8s.io`), счётчики и состояния кластера (`k8s_cluster`) |
 
@@ -13,18 +14,18 @@
 
 ```
                     ┌─────────────────────────────┐
- file_log ───┐      │  otel-agent (DaemonSet)      │
+ file_log ───┐      │  <release>-otel-agent (DS)   │
  kubelet_stats ─────┤  logs / metrics / traces     ├──┐
  otlp (apps) ─┘     └─────────────────────────────┘  │   stream-name
                                                      │   k8s_logs / k8s_metrics
                                                      │   k8s_traces
                     ┌─────────────────────────────┐  │
- k8s_cluster ───────┤  otel-cluster (Deployment)   ├──┤   k8s_metrics / k8s_events
+ k8s_cluster ───────┤  <release>-otel-cluster      ├──┤   k8s_metrics / k8s_events
  k8sobjects  ───────┤  events / cluster metrics    ├──┘
                     └─────────────────────────────┘
                                                      ▼
                                         ┌──────────────────────┐
-                                        │ openobserve          │
+                                        │ <release>-openobserve│
                                         │ StatefulSet + PVC    │
                                         │ UI :5080  OTLP :5080 │
                                         └──────────────────────┘
@@ -37,10 +38,9 @@
 * **Deployment с 1 репликой** нужен, потому что события и cluster-метрики читаются
   из одного API-сервера. Если запустить эти ресиверы на каждой ноде, каждое
   событие запишется N раз и все агенты будут одновременно нагружать API-сервер.
+  Поэтому `replicas` жёстко равен 1 и не вынесен в values.
 
 ## Установка
-
-Скопируйте пример значений и поправьте его под себя:
 
 ```bash
 cp values.example.yml values.local.yml
@@ -52,20 +52,13 @@ helm upgrade --install observability . -n observability --create-namespace \
 
 `values.local.yml` держите вне git (он уже в `.gitignore`). Все доступные ключи
 с комментариями — в `values.yaml`, готовый набор override'ов — в
-`values.example.yml`.
-
-Зависимости (`openobserve-standalone` и `opentelemetry-collector`) уже лежат в
-`charts/*.tgz`, поэтому сеть для установки не нужна. Обновить зависимости:
-
-```bash
-helm dependency update   # требует доступа к charts.openobserve.ai и GitHub Pages
-```
+`values.example.yml`. Внешних зависимостей и `helm dependency update` больше нет.
 
 Минимальный вариант без своего файла (пароль передаётся флагом):
 
 ```bash
 helm install observability . -n observability --create-namespace \
-  --set openobserve.auth.ZO_ROOT_USER_PASSWORD='<strong-password>'
+  --set auth.password='<strong-password>'
 ```
 
 Проверить, что поднялось:
@@ -79,22 +72,22 @@ kubectl -n observability get sts,ds,deploy,pods
 По умолчанию Ingress выключен:
 
 ```bash
-kubectl -n observability port-forward svc/openobserve 5080:5080
+kubectl -n observability port-forward svc/observability-openobserve 5080:5080
 # http://localhost:5080
 ```
 
-Логин — `openobserve.auth.ZO_ROOT_USER_EMAIL` (по умолчанию `admin@example.com`),
-пароль можно достать из секрета:
+Логин — `auth.email` (по умолчанию `admin@example.com`), пароль:
 
 ```bash
-kubectl -n observability get secret openobserve \
+kubectl -n observability get secret observability-openobserve \
   -o jsonpath='{.data.ZO_ROOT_USER_PASSWORD}' | base64 -d
 ```
 
-Пример включения Ingress — в комментариях к `openobserve.ingress` в
-`values.yaml`. Учтите: при включённом Ingress чарт OpenObserve дополнительно
-создаёт `blocked-metrics` Deployment (nginx, закрывающий публичный `/metrics`),
-то есть подов станет на один тип больше.
+Если задан `auth.existingSecret`, читайте пароль из своего секрета по ключу
+`auth.passwordKey`.
+
+Пример включения Ingress — в `values.example.yml`. При `ingress.enabled: true`
+обязателен непустой список `hosts`, иначе рендер остановится с понятной ошибкой.
 
 ## Что и куда пишется
 
@@ -110,26 +103,25 @@ kubectl -n observability get secret openobserve \
 таблицы в OpenObserve предсказуемы. Имена переопределяются:
 
 ```yaml
-global:
-  streams:
-    logs: prod_logs
-    metrics: prod_metrics
-    events: prod_events
-    traces: prod_traces
+streams:
+  logs: prod_logs
+  metrics: prod_metrics
+  events: prod_events
+  traces: prod_traces
 ```
 
 ## Отправка телеметрии из приложений
 
-Коллектор-агент принимает OTLP на каждой ноде:
+Агент принимает OTLP на каждой ноде:
 
 ```
 <release>-otel-agent.<namespace>.svc:4317   # gRPC
 <release>-otel-agent.<namespace>.svc:4318   # HTTP
 ```
 
-Также включён `hostPort`, поэтому с самой ноды доступны `localhost:4317/4318`.
-Kubernetes-метаданные (`k8s.namespace.name`, `k8s.pod.name`, ...) добавляются
-автоматически.
+При `otelAgent.hostPort: true` (по умолчанию) те же порты доступны на самой
+ноде: `<node-ip>:4317` / `localhost:4317`. Kubernetes-метаданные
+(`k8s.namespace.name`, `k8s.pod.name`, ...) добавляются автоматически.
 
 ## Внешний OpenObserve (SaaS или отдельный кластер)
 
@@ -138,11 +130,12 @@ Kubernetes-метаданные (`k8s.namespace.name`, `k8s.pod.name`, ...) до
 openobserve:
   enabled: false
 
-global:
-  openobserve:
-    url: https://api.openobserve.ai
-    organization: my-org
-  otlpAuth:
+clusterName: production
+openobserveUrl: https://api.openobserve.ai
+organization: my-org
+
+auth:
+  otlp:
     existingSecret: openobserve-cloud-auth   # Secret с ключом OO_AUTH
 ```
 
@@ -153,54 +146,85 @@ helm install observability . -n observability -f examples/values-external.yaml
 ```
 
 Вместо Secret можно передать заголовок напрямую:
-`--set global.otlpAuth.authorization='Bearer <ingest-token>'`.
+`--set auth.otlp.authorization='Bearer <ingest-token>'`.
+Если `openobserve.enabled: false`, `openobserveUrl` обязателен — иначе рендер
+остановится.
 
 ## Основные настройки
 
 | Ключ | По умолчанию | Описание |
 |---|---|---|
-| `global.clusterName` | `kubernetes` | значение `k8s.cluster.name` во всех сигналах |
-| `global.openobserve.url` | `http://openobserve:5080` | базовый URL API без `/api/<org>` |
-| `global.openobserve.organization` | `default` | организация-получатель |
-| `global.otlpAuth.*` | | Secret/заголовок авторизации для коллекторов |
+| `clusterName` | `kubernetes` | значение `k8s.cluster.name` во всех сигналах |
+| `openobserveUrl` | `""` | базовый URL API; пусто = встроенный OpenObserve |
+| `organization` | `default` | организация-получатель |
+| `streams.*` | `k8s_*` | имена таблиц |
+| `auth.email` / `auth.password` | `admin@example.com` / `ChangeMe-123!` | root-пользователь OpenObserve (пароль обязан быть сильным) |
+| `auth.existingSecret` | `""` | свой Secret с root-кредами |
+| `auth.otlp.authorization` | `""` | заголовок для коллекторов; пусто = Basic |
+| `auth.otlp.existingSecret` | `""` | свой Secret с ключом `OO_AUTH` |
 | `openobserve.persistence.size` | `20Gi` | размер PVC |
 | `openobserve.resources` | `250m/1Gi → 2/2Gi` | ресурсы OpenObserve |
-| `openobserve.config.ZO_COMPACT_DATA_RETENTION_DAYS` | `30` | максимальный срок хранения |
-| `openobserve.ingress.enabled` | `false` | публикация UI |
-| `otel-agent.presets.logsCollection.storeCheckpoints` | `false` | чекпоинты файловых логов (нужен root) |
-| `otel-agent.presets.hostMetrics.enabled` | `false` | метрики хостов (CPU/диск/сеть нод) |
-| `otel-agent.tolerations` | `[{operator: Exists}]` | сбор со всех нод, включая tainted |
-| `otel-cluster.replicaCount` | `1` | не увеличивать: события начнут дублироваться |
+| `openobserve.retentionDays` | `30` | максимальный retention, дни |
+| `openobserve.config` | `{}` | любые `ZO_*` поверх минимального набора |
+| `openobserve.extraEnv` | `[]` | env c `valueFrom` (S3-ключи и т.п.) |
+| `openobserve.ingress.enabled` | `false` | публикация UI (нужен `hosts`) |
+| `otelAgent.hostPort` | `true` | 4317/4318 на каждой ноде |
+| `otelAgent.logs.enabled` | `true` | сбор логов контейнеров |
+| `otelAgent.logs.storeCheckpoints` | `false` | чекпоинты логов (root + hostPath) |
+| `otelAgent.logs.excludeNamespaces` | `[]` | не собирать логи из namespace |
+| `otelAgent.kubeletMetrics.enabled` | `true` | метрики подов/нод с kubelet |
+| `otelAgent.hostMetrics.enabled` | `false` | метрики самих нод |
+| `otelAgent.tolerations` | `[{operator: Exists}]` | сбор со всех нод, включая tainted |
+| `otelCluster.events.enabled` | `true` | события Kubernetes |
+| `otelCluster.clusterMetrics.enabled` | `true` | cluster-метрики |
 
-Оба коллектора собраны на `alternateConfig`, то есть в их конфиге нет лишних
-ресиверов и debug-экспортёра. Чтобы добавить свои процессоры/экспортёры,
-дописывайте `otel-agent.alternateConfig.*` и `otel-cluster.alternateConfig.*`
-(пресеты автоматически добавят нужные ресиверы, тома и RBAC).
+Коллекторы собраны из собственных шаблонов, без лишних ресиверов и
+debug-экспортёра. Для нестандартных процессоров/пайплайнов есть
+`otelAgent.extraConfig` и `otelCluster.extraConfig`: карты домешиваются к
+сгенерированному конфигу, списки (например, `service.pipelines.logs.processors`)
+заменяются целиком. Пример — в `values.example.yml`.
 
 ## Безопасность
 
-* По умолчанию коллекторы ходят в OpenObserve под root-пользователем (Basic
-  auth). Для production лучше создать ingest token в OpenObserve (IAM → Tokens)
-  и передать его: `--set global.otlpAuth.authorization='Bearer <token>'`.
-* Смените `openobserve.auth.ZO_ROOT_USER_PASSWORD` до установки. Пароль хранится
-  в Secret/openobserve, заголовок авторизации — в Secret/openobserve-otlp-auth.
-  Меняйте пароль через values + `helm upgrade` (а не только в UI), затем
-  перезапустите коллекторы:
+* Смените `auth.password` до установки. OpenObserve требует 8-128 символов,
+  lowercase, uppercase, цифру и спецсимвол; чарт падает на рендере, если пароль
+  слабее. Пароль хранится в Secret `<release>-openobserve`, заголовок
+  авторизации — в `<release>-otlp-auth`.
+* Для production лучше создать ingest token в OpenObserve (IAM → Tokens) и
+  передать его: `--set auth.otlp.authorization='Bearer <token>'`.
+* Если используете `auth.existingSecret`, чарт не может прочитать пароль из
+  вашего секрета: задайте `auth.otlp.authorization` или
+  `auth.otlp.existingSecret`.
+* Агент монтирует hostPath (`/var/log/pods`, `/var/lib/docker/containers`,
+  `/var/lib/otelcol` при чекпоинтах). Если в namespace включён Pod Security
+  Admission, разрешите это:
+  `kubectl label ns observability pod-security.kubernetes.io/enforce=privileged`.
+* Меняйте пароль через values + `helm upgrade`, затем перезапустите коллекторы:
   `kubectl rollout restart ds/<release>-otel-agent deploy/<release>-otel-cluster`.
-* Если используете `openobserve.auth.existingRootUserSecret`, чарт не может
-  прочитать пароль из вашего секрета: задайте
-  `global.otlpAuth.authorization` или `global.otlpAuth.existingSecret` вручную.
+  Смена пароля только в UI сломает ingestion после рестарта подов.
 
 ## Sizing и retention
 
 * OpenObserve: для небольшого кластера хватает 1–2 CPU и 2 GiB; при росте
   нагрузки увеличьте `openobserve.resources` и `openobserve.persistence.size`.
-  Для больших объёмов данных используйте S3/MinIO через родные ключи сабчарта
-  (`openobserve.config.ZO_S3_*`, `openobserve.minio.enabled`).
+  Для больших объёмов используйте S3/MinIO через `openobserve.config` +
+  `openobserve.extraEnv`, например:
+  ```yaml
+  openobserve:
+    config:
+      ZO_LOCAL_MODE_STORAGE: s3
+      ZO_S3_PROVIDER: s3
+      ZO_S3_BUCKET_NAME: o2-data
+      ZO_S3_REGION_NAME: eu-central-1
+    extraEnv:
+      - name: ZO_S3_ACCESS_KEY
+        valueFrom: {secretKeyRef: {name: o2-s3, key: access-key}}
+      - name: ZO_S3_SECRET_KEY
+        valueFrom: {secretKeyRef: {name: o2-s3, key: secret-key}}
+  ```
 * Агент: `512Mi` лимита достаточно для типового кластера; при включении
   `hostMetrics` и чекпоинтов добавьте памяти.
-* Retention задаётся глобально через `ZO_COMPACT_DATA_RETENTION_DAYS` и/или
-  отдельно для стрима в UI OpenObserve.
+* Retention задаётся через `openobserve.retentionDays` и/или per-stream в UI.
 
 ## CI/CD (GitLab)
 
@@ -208,9 +232,9 @@ helm install observability . -n observability -f examples/values-external.yaml
 
 | Стадия | Что делает |
 |---|---|
-| `validate` | `helm lint --strict`, `helm template`, `kubeconform` по отрендеренным манифестам |
-| `publish` | `helm package` и push в OCI GitLab Container Registry: `oci://${CI_REGISTRY_IMAGE}/charts` |
-| `deploy` | ручной `helm upgrade --install` из OCI-чарта (только default branch) |
+| `validate` | `helm lint --strict`, `helm template`, `kubeconform` |
+| `publish` | `helm package` и push в OCI GitLab Container Registry |
+| `deploy` | ручной `helm upgrade --install` из OCI-чарта |
 
 Переменные CI/CD (Settings → CI/CD → Variables):
 
@@ -225,16 +249,12 @@ helm install observability . -n observability -f examples/values-external.yaml
 Содержимое `VALUES_SECRET`:
 
 ```yaml
-openobserve:
-  auth:
-    ZO_ROOT_USER_PASSWORD: "<password>"
+auth:
+  password: "<password>"
 ```
 
-Требования: включён Container Registry проекта; перед релизом поднят `version`
-в `Chart.yaml` (GitLab не перезаписывает существующий OCI-тег); deploy-джоб
-запускается вручную на protected default branch.
-
-Только валидация (без push и кластера) — команды из следующего раздела.
+Перед релизом поднимайте `version` в `Chart.yaml`: GitLab Container Registry не
+перезаписывает существующий OCI-тег.
 
 ## Проверка чарта
 
@@ -242,8 +262,21 @@ openobserve:
 helm lint . --strict -f values.example.yml
 helm template observability . -n observability -f values.example.yml \
   | grep -E '^kind: (StatefulSet|DaemonSet|Deployment)'
-helm template observability . -n observability --set openobserve.enabled=false
+helm template observability . -n observability \
+  --set openobserve.enabled=false --set openobserveUrl=https://api.openobserve.ai \
+  --set auth.otlp.authorization='Bearer test'
 ```
 
 Последняя команда проверяет режим с внешним OpenObserve: StatefulSet и Secret
 с паролем не должны рендериться.
+
+## Если не работает
+
+| Симптом | Что проверить |
+|---|---|
+| Pod `Pending`, PVC не создаётся | `kubectl get pvc,pv`; StorageClass |
+| Агент падает с `permission denied` на `/var/log/pods` | PSA/привилегии namespace |
+| В логах агента `403` от kubelet | `otelAgent.kubeletMetrics.enabled: false` или настройки авторизации kubelet |
+| `401 Unauthorized` от OpenObserve | пароль/токен; после смены пароля перезапустите коллекторы |
+| `no such host` для OpenObserve | `openobserve.enabled` и `openobserveUrl` |
+| OpenObserve OOMKilled | поднять `openobserve.resources.limits.memory`, уменьшить retention |

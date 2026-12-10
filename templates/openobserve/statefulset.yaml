@@ -1,0 +1,126 @@
+{{- if .Values.openobserve.enabled }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "k8s-observability.openobserve.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "k8s-observability.openobserve.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  serviceName: {{ include "k8s-observability.openobserve.fullname" . }}
+  selector:
+    matchLabels:
+      {{- include "k8s-observability.openobserve.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/openobserve/configmap.yaml") . | sha256sum }}
+        checksum/secret: {{ printf "%s/%s/%s" (include "k8s-observability.openobserve.rootSecretName" .) .Values.auth.email .Values.auth.password | sha256sum }}
+      labels:
+        {{- include "k8s-observability.openobserve.labels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.openobserve.podSecurityContext | nindent 8 }}
+      containers:
+        - name: openobserve
+          image: "{{ .Values.openobserve.image.repository }}:{{ .Values.openobserve.image.tag }}"
+          imagePullPolicy: {{ .Values.openobserve.image.pullPolicy }}
+          {{- with .Values.openobserve.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.openobserve.service.httpPort }}
+              protocol: TCP
+            - name: grpc
+              containerPort: {{ .Values.openobserve.service.grpcPort }}
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: {{ include "k8s-observability.openobserve.fullname" . }}
+          env:
+            - name: {{ .Values.auth.emailKey }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "k8s-observability.openobserve.rootSecretName" . }}
+                  key: {{ .Values.auth.emailKey }}
+            - name: {{ .Values.auth.passwordKey }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "k8s-observability.openobserve.rootSecretName" . }}
+                  key: {{ .Values.auth.passwordKey }}
+            {{- with .Values.openobserve.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- if .Values.openobserve.probes.enabled }}
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.openobserve.probes.path }}
+              port: http
+            initialDelaySeconds: {{ .Values.openobserve.probes.initialDelaySeconds }}
+            periodSeconds: {{ .Values.openobserve.probes.periodSeconds }}
+            failureThreshold: {{ .Values.openobserve.probes.failureThreshold }}
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.openobserve.probes.path }}
+              port: http
+            initialDelaySeconds: {{ .Values.openobserve.probes.initialDelaySeconds }}
+            periodSeconds: {{ .Values.openobserve.probes.periodSeconds }}
+            failureThreshold: {{ .Values.openobserve.probes.failureThreshold }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.openobserve.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            {{- with .Values.openobserve.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      {{- if or (not .Values.openobserve.persistence.enabled) .Values.openobserve.extraVolumes }}
+      volumes:
+        {{- if not .Values.openobserve.persistence.enabled }}
+        - name: data
+          emptyDir: {}
+        {{- end }}
+        {{- with .Values.openobserve.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- end }}
+      {{- with .Values.openobserve.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.openobserve.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.openobserve.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.openobserve.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ .Values.openobserve.terminationGracePeriodSeconds }}
+  {{- if .Values.openobserve.persistence.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes:
+          {{- toYaml .Values.openobserve.persistence.accessModes | nindent 10 }}
+        {{- with .Values.openobserve.persistence.storageClass }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.openobserve.persistence.size | quote }}
+  {{- end }}
+{{- end }}

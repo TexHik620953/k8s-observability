@@ -2,7 +2,7 @@
 values.local.yml
 values.*.local.yml
 
-# helm package output (vendored subcharts in charts/*.tgz stay tracked).
+# helm package output; the chart has no vendored dependencies.
 /dist/
 /k8s-observability-*.tgz
 

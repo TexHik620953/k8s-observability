@@ -1,0 +1,44 @@
+{{- if .Values.otelAgent.enabled }}
+{{- $rules := list }}
+{{- if .Values.otelAgent.kubernetesAttributes.enabled }}
+{{- $rules = append $rules (dict "apiGroups" (list "") "resources" (list "pods" "namespaces") "verbs" (list "get" "watch" "list")) }}
+{{- $rules = append $rules (dict "apiGroups" (list "apps") "resources" (list "replicasets") "verbs" (list "get" "list" "watch")) }}
+{{- $rules = append $rules (dict "apiGroups" (list "extensions") "resources" (list "replicasets") "verbs" (list "get" "list" "watch")) }}
+{{- end }}
+{{- if .Values.otelAgent.kubeletMetrics.enabled }}
+{{- $rules = append $rules (dict "apiGroups" (list "") "resources" (list "nodes/stats") "verbs" (list "get" "watch" "list")) }}
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "k8s-observability.agent.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "k8s-observability.agent.labels" . | nindent 4 }}
+---
+{{- if $rules }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "k8s-observability.agent.fullname" . }}
+  labels:
+    {{- include "k8s-observability.agent.labels" . | nindent 4 }}
+rules:
+  {{- toYaml $rules | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "k8s-observability.agent.fullname" . }}
+  labels:
+    {{- include "k8s-observability.agent.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "k8s-observability.agent.fullname" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "k8s-observability.agent.fullname" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
+{{- end }}
