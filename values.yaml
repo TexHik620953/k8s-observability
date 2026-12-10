@@ -1,0 +1,388 @@
+# Default values for k8s-observability.
+#
+# Layout:
+#   global        settings shared by both collectors (endpoints, streams, auth)
+#   openobserve   values for the openobserve-standalone subchart (storage + UI)
+#   otel-agent    values for the per-node collector (DaemonSet)
+#   otel-cluster  values for the cluster-level collector (Deployment, 1 replica)
+#
+# The chart installs three workload types only:
+#   1. openobserve                (StatefulSet, 1 replica, PVC)
+#   2. <release>-otel-agent       (DaemonSet, one pod per node)
+#   3. <release>-otel-cluster     (Deployment, exactly 1 replica)
+
+nameOverride: ""
+fullnameOverride: ""
+
+global:
+  # -- Value of the k8s.cluster.name resource attribute added to every signal.
+  # Change it to something meaningful: logs and metrics from several clusters
+  # otherwise end up looking identical in OpenObserve.
+  clusterName: "kubernetes"
+
+  openobserve:
+    # -- Base URL of the OpenObserve API (no /api/<org> suffix, no /v1/... path).
+    # For OpenObserve Cloud use e.g. https://api.openobserve.ai
+    url: "http://openobserve:5080"
+    # -- Organization that receives the data. The root user lives in "default".
+    organization: "default"
+
+  # -- Stream (table) names inside OpenObserve. The collectors set the
+  # "stream-name" header per signal, so each signal gets its own stream.
+  streams:
+    logs: "k8s_logs"
+    metrics: "k8s_metrics"
+    events: "k8s_events"
+    traces: "k8s_traces"
+
+  otlpAuth:
+    # -- Secret created by this chart with a single key OO_AUTH holding the
+    # Authorization header value. Referenced by both collectors.
+    secretName: "openobserve-otlp-auth"
+    # -- Use an already existing Secret instead of the generated one. It must
+    # contain the same OO_AUTH key. When set, no Secret is created.
+    existingSecret: ""
+    # -- Explicit header value, e.g. "Bearer <ingest-token>" or
+    # "Basic <base64(email:password)>". When empty, the chart derives
+    # Basic auth from openobserve.auth.* below (only from these values; if you
+    # use openobserve.auth.existingRootUserSecret, set this explicitly).
+    authorization: ""
+
+# ---------------------------------------------------------------------------
+# OpenObserve: single-node storage + UI (openobserve-standalone subchart)
+# ---------------------------------------------------------------------------
+openobserve:
+  enabled: true
+  # Stable resource names and DNS: svc/openobserve.<namespace>.svc:5080.
+  # This makes global.openobserve.url independent of the release name, which
+  # also means one release per namespace. Override both if you need more.
+  fullnameOverride: "openobserve"
+
+  image:
+    oss:
+      repository: docker.io/openobserve/openobserve
+      tag: "v1.1.2"
+    pullPolicy: IfNotPresent
+
+  # Root credentials used for the UI and for OTLP ingestion (Basic auth).
+  # CHANGE THE PASSWORD before installing. They are stored in Secret/openobserve.
+  auth:
+    ZO_ROOT_USER_EMAIL: "admin@example.com"
+    ZO_ROOT_USER_PASSWORD: "change-me-please"
+
+  # Data lives on a PVC. For S3/MinIO/SQL-compatible metadata use the
+  # subchart's native keys (config.ZO_S3_*, minio.enabled, ...).
+  persistence:
+    enabled: true
+    size: 20Gi
+    storageClass: ""
+    accessModes:
+      - ReadWriteOnce
+
+  resources:
+    requests:
+      cpu: 250m
+      memory: 1Gi
+    limits:
+      cpu: "2"
+      memory: 2Gi
+
+  config:
+    # Do not phone home.
+    ZO_TELEMETRY: "false"
+    # Maximum retention enforced by the compactor, in days.
+    ZO_COMPACT_DATA_RETENTION_DAYS: "30"
+    # Required for correct links in alerts/reports when exposed via ingress.
+    ZO_WEB_URL: ""
+
+  # UI exposure. Disabled by default: use
+  #   kubectl -n observability port-forward svc/openobserve 5080:5080
+  #
+  # NOTE: enabling ingress also creates an additional "blocked-metrics"
+  # Deployment (nginx that blocks public /metrics), i.e. a fourth workload.
+  # Working example:
+  # ingress:
+  #   enabled: true
+  #   className: nginx
+  #   annotations:
+  #     cert-manager.io/cluster-issuer: letsencrypt-prod
+  #   hosts:
+  #     - host: o2.example.com
+  #       paths:
+  #         - path: /
+  #           pathType: Prefix
+  #   tls:
+  #     - secretName: o2-example-tls
+  #       hosts:
+  #         - o2.example.com
+  ingress:
+    enabled: false
+
+  # Requires Prometheus Operator CRDs.
+  serviceMonitor:
+    enabled: false
+
+  enterprise:
+    enabled: false
+
+# ---------------------------------------------------------------------------
+# Per-node agent (DaemonSet): container logs, pod/node metrics, OTLP receiver
+# ---------------------------------------------------------------------------
+otel-agent:
+  enabled: true
+  mode: daemonset
+
+  image:
+    repository: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-k8s
+    tag: "0.166.0"
+    pullPolicy: IfNotPresent
+
+  presets:
+    # -- Tail /var/log/pods/*/*/*.log. No checkpointing by default (start_at: end),
+    # set storeCheckpoints: true to survive agent restarts without log loss.
+    logsCollection:
+      enabled: true
+      includeCollectorLogs: false
+      storeCheckpoints: false
+    # -- CPU/memory/network/filesystem of pods and nodes from kubelet :10250.
+    kubeletMetrics:
+      enabled: true
+    # -- Adds k8s.namespace.name, k8s.pod.name, k8s.deployment.name, ...
+    kubernetesAttributes:
+      enabled: true
+      extractAllPodLabels: false
+      extractAllPodAnnotations: false
+    # -- Node-level CPU/memory/disk/network of the hosts themselves.
+    hostMetrics:
+      enabled: false
+
+  # OTLP receiver for applications. hostPort is kept so workloads can send to
+  # <node-ip>:4317 (or localhost:4317 with hostNetwork clients).
+  ports:
+    jaeger-compact:
+      enabled: false
+    jaeger-thrift:
+      enabled: false
+    jaeger-grpc:
+      enabled: false
+    zipkin:
+      enabled: false
+    metrics:
+      enabled: false
+
+  service:
+    # ClusterIP Service for in-cluster applications:
+    # <release>-otel-agent.<namespace>.svc:4317 / :4318
+    enabled: true
+    type: ClusterIP
+
+  extraEnvs:
+    - name: OO_AUTH
+      valueFrom:
+        secretKeyRef:
+          name: '{{ .Values.global.otlpAuth.existingSecret | default .Values.global.otlpAuth.secretName }}'
+          key: OO_AUTH
+
+  # Logs and metrics of every node, including tainted control-plane/GPU nodes.
+  tolerations:
+    - operator: Exists
+
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+  # alternateConfig replaces the chart defaults completely, so no unused
+  # jaeger/zipkin/prometheus receivers and no debug exporter are left behind.
+  # Presets (logsCollection, kubeletMetrics, kubernetesAttributes) still add
+  # their receivers, volumes and RBAC on top of this config.
+  alternateConfig:
+    extensions:
+      health_check:
+        endpoint: ${env:MY_POD_IP}:13133
+    receivers:
+      otlp:
+        protocols:
+          grpc:
+            endpoint: ${env:MY_POD_IP}:4317
+          http:
+            endpoint: ${env:MY_POD_IP}:4318
+    processors:
+      memory_limiter:
+        check_interval: 5s
+        limit_percentage: 80
+        spike_limit_percentage: 25
+      batch:
+        send_batch_size: 8192
+        timeout: 5s
+      resource/cluster:
+        attributes:
+          - key: k8s.cluster.name
+            value: '{{ .Values.global.clusterName }}'
+            action: upsert
+    exporters:
+      otlp_http/openobserve_logs:
+        endpoint: '{{ .Values.global.openobserve.url }}/api/{{ .Values.global.openobserve.organization }}'
+        encoding: json
+        headers:
+          Authorization: ${env:OO_AUTH}
+          stream-name: '{{ .Values.global.streams.logs }}'
+      otlp_http/openobserve_metrics:
+        endpoint: '{{ .Values.global.openobserve.url }}/api/{{ .Values.global.openobserve.organization }}'
+        encoding: json
+        headers:
+          Authorization: ${env:OO_AUTH}
+          stream-name: '{{ .Values.global.streams.metrics }}'
+      otlp_http/openobserve_traces:
+        endpoint: '{{ .Values.global.openobserve.url }}/api/{{ .Values.global.openobserve.organization }}'
+        encoding: json
+        headers:
+          Authorization: ${env:OO_AUTH}
+          stream-name: '{{ .Values.global.streams.traces }}'
+    service:
+      extensions:
+        - health_check
+      pipelines:
+        logs:
+          receivers:
+            - otlp
+          processors:
+            - memory_limiter
+            - k8s_attributes
+            - resource/cluster
+            - batch
+          exporters:
+            - otlp_http/openobserve_logs
+        metrics:
+          receivers:
+            - otlp
+          processors:
+            - memory_limiter
+            - k8s_attributes
+            - resource/cluster
+            - batch
+          exporters:
+            - otlp_http/openobserve_metrics
+        traces:
+          receivers:
+            - otlp
+          processors:
+            - memory_limiter
+            - k8s_attributes
+            - resource/cluster
+            - batch
+          exporters:
+            - otlp_http/openobserve_traces
+
+# ---------------------------------------------------------------------------
+# Cluster-level collector (Deployment, 1 replica): Kubernetes API events and
+# cluster counters. Must never run more than one replica: events would be
+# duplicated in OpenObserve.
+# ---------------------------------------------------------------------------
+otel-cluster:
+  enabled: true
+  mode: deployment
+  replicaCount: 1
+
+  image:
+    repository: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-k8s
+    tag: "0.166.0"
+    pullPolicy: IfNotPresent
+
+  presets:
+    # -- Pod/node/deployment states and restart counters (k8s_cluster).
+    clusterMetrics:
+      enabled: true
+    # -- Kubernetes events (OOMKilled, CrashLoopBackOff, scheduling, ...)
+    # in watch mode via the events.k8s.io API.
+    kubernetesEvents:
+      enabled: true
+      useK8sEventsReceiver: false
+
+  # Nothing connects to this collector: it only reads the API server.
+  ports:
+    otlp:
+      enabled: false
+    otlp-http:
+      enabled: false
+    jaeger-compact:
+      enabled: false
+    jaeger-thrift:
+      enabled: false
+    jaeger-grpc:
+      enabled: false
+    zipkin:
+      enabled: false
+    metrics:
+      enabled: false
+  service:
+    enabled: false
+
+  extraEnvs:
+    - name: OO_AUTH
+      valueFrom:
+        secretKeyRef:
+          name: '{{ .Values.global.otlpAuth.existingSecret | default .Values.global.otlpAuth.secretName }}'
+          key: OO_AUTH
+
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 300m
+      memory: 512Mi
+
+  alternateConfig:
+    extensions:
+      health_check:
+        endpoint: ${env:MY_POD_IP}:13133
+    processors:
+      memory_limiter:
+        check_interval: 5s
+        limit_percentage: 80
+        spike_limit_percentage: 25
+      batch:
+        send_batch_size: 8192
+        timeout: 5s
+      resource/cluster:
+        attributes:
+          - key: k8s.cluster.name
+            value: '{{ .Values.global.clusterName }}'
+            action: upsert
+    exporters:
+      otlp_http/openobserve_events:
+        endpoint: '{{ .Values.global.openobserve.url }}/api/{{ .Values.global.openobserve.organization }}'
+        encoding: json
+        headers:
+          Authorization: ${env:OO_AUTH}
+          stream-name: '{{ .Values.global.streams.events }}'
+      otlp_http/openobserve_metrics:
+        endpoint: '{{ .Values.global.openobserve.url }}/api/{{ .Values.global.openobserve.organization }}'
+        encoding: json
+        headers:
+          Authorization: ${env:OO_AUTH}
+          stream-name: '{{ .Values.global.streams.metrics }}'
+    service:
+      extensions:
+        - health_check
+      pipelines:
+        logs:
+          receivers: []
+          processors:
+            - memory_limiter
+            - resource/cluster
+            - batch
+          exporters:
+            - otlp_http/openobserve_events
+        metrics:
+          receivers: []
+          processors:
+            - memory_limiter
+            - resource/cluster
+            - batch
+          exporters:
+            - otlp_http/openobserve_metrics

@@ -1,0 +1,42 @@
+{{- if .Values.openobserve.enabled }}
+OpenObserve (UI + storage) is available inside the cluster:
+
+  kubectl -n {{ .Release.Namespace }} port-forward svc/openobserve 5080:5080
+  # then open http://localhost:5080
+
+  E-mail: {{ dig "auth" "ZO_ROOT_USER_EMAIL" "admin@example.com" .Values.openobserve }}
+  Password:
+    kubectl -n {{ .Release.Namespace }} get secret openobserve \
+      -o jsonpath='{.data.ZO_ROOT_USER_PASSWORD}' | base64 -d
+{{- else }}
+Bundled OpenObserve is disabled; the collectors send data to:
+  {{ .Values.global.openobserve.url }}/api/{{ .Values.global.openobserve.organization }}
+{{- end }}
+
+Collectors:
+  DaemonSet  {{ .Release.Name }}-otel-agent   (logs, pod/node metrics, OTLP receiver)
+  Deployment {{ .Release.Name }}-otel-cluster (Kubernetes events, cluster metrics)
+
+  kubectl -n {{ .Release.Namespace }} get ds,deploy,pods
+
+Applications can send OTLP to the local agent:
+  {{ .Release.Name }}-otel-agent.{{ .Release.Namespace }}.svc:4317  (gRPC)
+  {{ .Release.Name }}-otel-agent.{{ .Release.Namespace }}.svc:4318  (HTTP)
+
+Streams in OpenObserve:
+  logs    -> {{ .Values.global.streams.logs }}
+  metrics -> {{ .Values.global.streams.metrics }}
+  events  -> {{ .Values.global.streams.events }}
+  traces  -> {{ .Values.global.streams.traces }}
+{{- if .Values.openobserve.enabled }}
+
+If you did not change the default password, do it now. Prefer changing it in
+values and running "helm upgrade": the collectors read the Authorization header
+from a Secret, so after rotating credentials restart them:
+
+  kubectl -n {{ .Release.Namespace }} rollout restart ds/{{ .Release.Name }}-otel-agent
+  kubectl -n {{ .Release.Namespace }} rollout restart deploy/{{ .Release.Name }}-otel-cluster
+
+Changing the password only in the OpenObserve UI will break ingestion after the
+collector pods restart, because the chart-generated header still has the old one.
+{{- end }}
